@@ -1,0 +1,21 @@
+/%
+SCOPE 3D v1.5 - stand-alone tiddler (full-size view with mouse/touch orbit and zoom).
+Create a new tiddler named "Scope 3D", paste this whole text, save.
+Options go in the src address after "?", separated by "&":
+  v=1.5       KEEP and raise with each update (browsers then load the new file)
+  model=   Refractor | Reflector | SchmidtCassegrain | RitcheyChretien
+           | RitcheyChretienTruss | Default | Twin
+           (leave out = CONFIG default in scope3d.html)
+  color=   connected colour, 6-digit hex without #  (default c8322a red)
+  slewcolor= / parkcolor= / offcolor=   slewing (ffd200 yellow), parked (3a7bd5 blue),
+           disconnected or no data (8a8a8a grey)
+  raycolor= pointing line colour (ff4040)
+  mount=   gem | fork | altaz   force mount type (leave out = driver AlignmentMode)
+  lat=     force site latitude in degrees, south negative (leave out = site.asp)
+  pier=    invert | auto   only if the GEM is drawn on the wrong side of the pier
+  info=0   hide the RA/Dec/Alt/Az panel (warnings still shown)
+  poll=    update interval while slewing in ms (default 1000)
+  demo=1   simulated motion for testing, no telescope needed
+Defaults for every page: CONFIG block at the top of Doc Root\ac\scope3d.html.
+Frame height: change height:430px below.
+%/<html><iframe src="/ac/scope3d.html?v=1.5" style="width:100%;height:430px;border:0"></iframe></html>

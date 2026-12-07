@@ -1,0 +1,43 @@
+SCOPE 3D for ACP v1.5 - INSTALLATION
+====================================
+Marco Lorenzi - www.glitteringlights.com
+
+1. COPY THE FILES
+   Copy everything inside "Doc Root\ac" of this package (including the 3DModels folder)
+   into ACP's web folder:
+       C:\Users\Public\Documents\ACP Web Data\Doc Root\ac\
+   If you already have a site.txt there, keep yours. Otherwise edit the copied site.txt:
+   it contains EXAMPLE values (name, latitude, longitude, elevation, time zone).
+
+2. CHOOSE YOUR DEFAULTS (optional)
+   Open Doc Root\ac\scope3d.html in a text editor and change the CONFIG block at the top:
+   model (Refractor, Reflector, SchmidtCassegrain, RitcheyChretien, RitcheyChretienTruss,
+   Default, Twin), mount, colours, polling intervals. See README.md for every setting.
+
+3. TEST THE DATA PAGE
+   With the telescope connected in ACP open:
+       http://<your-acp>/ac/scope3d.asp?site=1
+   You should see one line of JSON with "connected":true, "lat":..., "pier":...
+
+4. TEST THE VIEW
+       http://<your-acp>/ac/scope3d.html?v=1.5
+   Add &demo=1 to try it without a telescope.
+
+5. ADD THE COLUMN TO SYSTEM STATUS
+   In the authoring environment open System Status > edit and paste the block from
+       Tiddlers\System Status - Scope 3D column (paste block).txt
+   at the place described in that file (or replace the whole tiddler with
+   "System Status - complete with Scope 3D.txt" if yours is the unmodified ACP 8.x one).
+   Save. Details: TIDDLERS.md.
+
+6. OPTIONAL
+   - Stand-alone full-size view: new tiddler "Scope 3D" with
+     Tiddlers\Scope 3D (stand-alone tiddler).txt
+   - Menu entry for it: Tiddlers\MainMenu - optional Scope 3D entry.txt
+
+7. RELOAD
+   Ctrl+F5 on the PC; on iPhone/iPad/Android reload the page.
+
+UPDATING LATER
+   Copy the new files over the old ones and raise v= in the tiddler addresses
+   (e.g. ?v=1.6&...) so browsers load the new version instead of a cached one.

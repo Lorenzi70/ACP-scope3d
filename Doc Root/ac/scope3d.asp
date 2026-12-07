@@ -2,7 +2,7 @@
 <%
 // ============================================================================
 // scope3d.asp - Scope 3D for ACP, version 1.2
-// Author: Marco Lorenzi - www.glitteringlights.com, October 2026
+// Author: Marco Lorenzi (www.glitteringlights.com), October 2026
 // Reads the telescope through ACP's Telescope object and returns its state as
 // JSON for scope3d.html. Every value is read inside try/catch, so a property the
 // driver does not support is simply returned as null.

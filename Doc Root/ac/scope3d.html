@@ -5,7 +5,7 @@
   Live 3D view of where the telescope is pointing, drawn on the real mount
   geometry (German equatorial, equatorial fork or alt-az), for the ACP web UI.
 
-  Author:   Marco Lorenzi - www.glitteringlights.com       October 2026
+  Author:   Marco Lorenzi  - www.glitteringlights.com     October 2026
 
   Credits:
     Telescope 3D models in 3DModels\ (Refractor, Reflector, SchmidtCassegrain,
@@ -69,10 +69,10 @@ html,body{margin:0;height:100%;overflow:hidden;background:#1e2126;font:12px Cons
    Most of them can also be overridden per page in the address (name in [ ]).
    =========================================================================== */
 var CONFIG = {
-  model:   'Twin',        // [model]  telescope model file in 3DModels\ (without .obj):
+  model:   'Refractor',   // [model]  telescope model file in 3DModels\ (without .obj):
                           //   Refractor, Reflector, SchmidtCassegrain, RitcheyChretien,
                           //   RitcheyChretienTruss, Default, Twin.  '' = simple built-in tube
-  mount:   'gem',         // [mount]  '' = automatic (driver AlignmentMode) or 'gem', 'fork', 'altaz'
+  mount:   '',            // [mount]  '' = automatic (driver AlignmentMode) or 'gem', 'fork', 'altaz'
   lat:     null,          // [lat]    null = automatic (site.asp: ACP / telescope / site.txt) or degrees, south negative
   pier:    '',            // [pier]   '' = automatic (driver side of pier), 'invert' = reversed driver, 
 						  // 'auto' = counterweight down

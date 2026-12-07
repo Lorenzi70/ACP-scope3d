@@ -1,0 +1,13 @@
+OPTIONAL - menu entry for the stand-alone "Scope 3D" tiddler
+==============================================================
+Only needed if you created the stand-alone tiddler and want it in the left menu.
+In the authoring environment open MainMenu > edit. In the "Observatory Info" block, find:
+
+				<div class="subItem"><a href="javascript:;" title="Status and control center" onClick="story.displayTiddler(this,'System Status',null,config.options.chkAnimate,false)">System Status Display</a></div>
+
+and add this line directly below it:
+
+				<!-- Scope 3D v1.5 (www.glitteringlights.com): live 3D view of the telescope -->
+				<div class="subItem"><a href="javascript:;" title="Live 3D view of where the telescope is pointing" onClick="story.displayTiddler(this,'Scope 3D',null,config.options.chkAnimate,false)">Scope 3D</a></div>
+
+The name in displayTiddler(this,'Scope 3D',...) must match the tiddler name exactly. Save, then Ctrl+F5.
