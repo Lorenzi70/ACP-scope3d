@@ -8,6 +8,12 @@ alt-az — and turns the model to the telescope's actual position.
 
 ![Models, mounts and colour states](Images/scope3d_models_gallery.png)
 
+<p align="center">
+  <img src="Images/system_status_live.png" width="49%" alt="Scope 3D as a column of ACP System Status during a Scheduler run">
+  <img src="Images/large_window.jpg" width="49%" alt="The large Scope 3D window, opened by clicking the model">
+</p>
+<p align="center"><sub>Left: Scope 3D as the last column of ACP's System Status page, during a Scheduler run (twin refractors on a GEM). Right: click or tap the model to open the large window, which you can orbit and zoom. Close it with ×, Esc or a click outside.</sub></p>
+
 ## About ACP
 
 [ACP Observatory Control](https://acpx.dc3.com/) by DC-3 Dreams is Windows software for running a robotic or remote observatory. Through ASCOM it controls the telescope mount, camera, focuser, rotator, dome or roof, and weather safety. It runs imaging plans, and with **ACP Scheduler** it decides by itself what to observe each night. ACP has a built-in web server with a browser interface. The pages of that interface are called *tiddlers*, and you can add and edit them.
