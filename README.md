@@ -28,7 +28,9 @@ Scope 3D is one such add-on. You install it in ACP's web folder (`C:\Users\Publi
 | `Doc Root/ac/site.asp` | Site location (latitude etc.) from ACP / telescope, fallback `site.txt` |
 | `Doc Root/ac/site.txt` | **Example** fallback site values — edit for your observatory |
 | `Doc Root/ac/three.min.js`, `OBJLoader.js` | 3D library (three.js r128, MIT) |
-| `Doc Root/ac/3DModels/*.obj` | Telescope models + GPL v3 licence |
+| `Doc Root/ac/3DModels/Refractor.obj`, `Reflector.obj`, `SchmidtCassegrain.obj`, `RitcheyChretien.obj`, `RitcheyChretienTruss.obj`, `Default.obj` | Telescope models by Rob Morgan (GS.Point3D) |
+| `Doc Root/ac/3DModels/Twin.obj` | Twin tandem model (derived from Refractor.obj) |
+| `Doc Root/ac/3DModels/LICENSE-GS.Point3D.txt` | GPL v3 licence of the models |
 | `Tiddlers/System Status - Scope 3D column (paste block).txt` | Column to paste into System Status |
 | `Tiddlers/System Status - complete with Scope 3D.txt` | Complete System Status (ACP 8.x standard + Scope 3D column) |
 | `Tiddlers/Scope 3D (stand-alone tiddler).txt` | Optional full-size tiddler |
