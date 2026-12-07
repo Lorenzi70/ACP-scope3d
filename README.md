@@ -7,10 +7,13 @@ alt-az — and turns the model to the telescope's actual position.
 **Author:** Marco Lorenzi — www.glitteringlights.com — December 2026
 
 <p align="center">
-  <img src="Images/system_status_live.png" width="49%" alt="Scope 3D as a column of ACP System Status during a Scheduler run">
-  <img src="Images/large_window.jpg" width="49%" alt="The large Scope 3D window, opened by clicking the model">
+  <img src="Images/system_status_live.png" width="800" alt="Scope 3D as a column of ACP System Status during a Scheduler run"><br>
+  <sub>Scope 3D as the last column of ACP's System Status page, during a Scheduler run (twin refractors on a GEM).</sub>
 </p>
-<p align="center"><sub>Left: Scope 3D as the last column of ACP's System Status page, during a Scheduler run (twin refractors on a GEM). Right: click or tap the model to open the large window, which you can orbit and zoom. Close it with ×, Esc or a click outside.</sub></p>
+<p align="center">
+  <img src="Images/large_window.jpg" width="800" alt="The large Scope 3D window, opened by clicking the model"><br>
+  <sub>Click or tap the model to open the large window, which you can orbit and zoom. Close it with ×, Esc or a click outside.</sub>
+</p>
 
 ## About ACP
 
