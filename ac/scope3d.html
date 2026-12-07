@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<!--
+  ============================================================================
+  Scope 3D for ACP Observatory Control                        version 1.5
+  Live 3D view of where the telescope is pointing, drawn on the real mount
+  geometry (German equatorial, equatorial fork or alt-az), for the ACP web UI.
+
+  Author:   Marco Lorenzi - www.glitteringlights.com       October 2026
+
+  Credits:
+    Telescope 3D models in 3DModels\ (Refractor, Reflector, SchmidtCassegrain,
+    RitcheyChretien, RitcheyChretienTruss, Default) by Rob Morgan, GS.Point3D
+      https://github.com/rmorgan001/GS.Point3d  (GNU GPL v3)
+    Twin.obj by Marco Lorenzi, derived from Rob Morgan's Refractor.obj (GPL v3)
+    three.js and OBJLoader.js (MIT licence)  https://threejs.org
+
+  Files (all in ACP "Doc Root\ac"):
+    scope3d.html   this page (3D view)
+    scope3d.asp    reads the telescope through ACP and returns JSON
+    site.asp       site latitude (ACP / telescope, fallback site.txt), used by scope3d.asp
+    three.min.js   3D library          OBJLoader.js   reads the .obj models
+    3DModels\      telescope models (.obj)
+
+  How it works:
+    Regularly (1 s while slewing, slower when idle, parked or disconnected - see CONFIG)
+	the page asks scope3d.asp for the telescope state
+	(Alt/Az, RA/Dec, side of pier, mount type, latitude, slewing/parked...). 
+	The pointing direction is converted into the two axis angles of the selected 
+	mount and the model is turned smoothly to that position.
+	The site latitude comes from site.asp (through scope3d.asp?site=1), read at
+	start and every CONFIG.siteRefresh polls; there is no latitude in this page.
+
+  v1.5 (19-Nov-26, mlo): in ACP's System Status the small panel reads RA/Dec/Alt/Az/LST/side of pier
+              from the status ACP already shows (asystemstatus.asp, every 5 s); scope3d.asp is
+              asked only every 30 s (parked, mount type, latitude) and at 1 s during slews.
+              Outside System Status (stand-alone tiddler, large window) v1.4 polling is used.
+  v1.4 (19-Nov-26, mlo): adaptive polling to keep the web server load to a minimum:
+              1 s while slewing, 5 s connected, 30 s parked or disconnected, none while
+              the page is hidden; the small panel pauses while its large window is open.
+  v1.3 (06-Nov-26): equatorial mounts drawn from HA/Dec instead of Alt/Az, so the
+              RA axis (counterweight bar) is right also when pointing at the pole.
+
+  Customise:  edit the CONFIG block at the top of the script below, or add
+              options to the page address (address options win), e.g.
+              /ac/scope3d.html?model=SchmidtCassegrain&color=1e6fd9&mini=1
+  ============================================================================
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scope 3D</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1e2126;font:12px Consolas,monospace}
+/* details panel (bottom left) */
+#info{position:absolute;left:8px;bottom:8px;max-width:calc(100% - 26px);overflow:hidden;text-overflow:ellipsis;background:rgba(0,0,0,.6);color:#bbb;padding:6px 9px;border:1px solid #555;border-radius:4px;white-space:pre;line-height:1.35}
+#info b{color:#ff6b5b;font-weight:normal}
+/* view buttons (top left); .mini = compact version for the System Status panel */
+#views{position:absolute;top:6px;left:6px}
+#views button{background:#2d3138;color:#ddd;border:1px solid #555;border-radius:3px;margin-right:3px;padding:3px 7px;cursor:pointer;font:11px sans-serif}
+#views button:hover{background:#3a404a}
+#views.mini{top:3px;left:3px;right:3px;white-space:nowrap}
+#views.mini button{font-size:9px;padding:1px 3px;margin-right:2px}
+@media (max-width:170px){#views.mini button{font-size:8px;padding:0 2px;margin-right:1px}}
+</style></head><body>
+<div id="views"></div><div id="info">connecting…</div>
+<script src="three.min.js"></script>
+<script src="OBJLoader.js"></script>
+<script>
+/* ===========================================================================
+   CONFIG - your defaults. Change the values here; keep the quotes and commas.
+   Colours are 6-digit hex codes without "#" (e.g. 'c8322a').
+   Most of them can also be overridden per page in the address (name in [ ]).
+   =========================================================================== */
+var CONFIG = {
+  model:   'Twin',        // [model]  telescope model file in 3DModels\ (without .obj):
+                          //   Refractor, Reflector, SchmidtCassegrain, RitcheyChretien,
+                          //   RitcheyChretienTruss, Default, Twin.  '' = simple built-in tube
+  mount:   'gem',         // [mount]  '' = automatic (driver AlignmentMode) or 'gem', 'fork', 'altaz'
+  lat:     null,          // [lat]    null = automatic (site.asp: ACP / telescope / site.txt) or degrees, south negative
+  pier:    '',            // [pier]   '' = automatic (driver side of pier), 'invert' = reversed driver, 
+						  // 'auto' = counterweight down
+
+  // Telescope tube colour for each state (applies to every model)
+  colors: {
+    connected:    'c8322a',   // [color]      red    - connected, tracking or idle
+    slewing:      'ffd200',   // [slewcolor]  yellow - moving
+    parked:       '3a7bd5',   // [parkcolor]  blue   - parked
+    disconnected: '8a8a8a'    // [offcolor]   grey   - not connected, no data, or before the first update
+  },
+  rayColor:  'ff4040',        // [raycolor]  pointing line(s)
+  rayLength: 2.2,             // pointing line length (pier height = 1)
+
+  // Mount and scene colours
+  mountColors: { pier: '2a2a2a', head: '7a7d82', shaft: 'b8b8b8', bar: 'dcdcdc', weights: '5a5d62' },
+  background:  '1e2126',
+
+  showInfo:   true,       // [info=0]  details panel (RA/Dec/Alt/Az...). Warnings are always shown
+  // How often scope3d.asp is asked for data (milliseconds). The page adapts to the state, so the
+  // web server is queried fast only while the mount is moving. Nothing is polled while the page
+  // is not visible (browser tab in background, phone/tablet screen off).
+  poll:       1000,       // [poll]    while slewing (fast, smooth motion)
+  pollIdle:   5000,       //           connected, tracking or stopped (the model eases between updates)
+  pollParked: 30000,      //           parked
+  pollOff:    30000,      //           telescope not connected, no data or error
+  hostAux:    30000,      //           System Status panel: how often to ask scope3d.asp for what ACP's own
+                          //           status does not show (parked, latitude, mount type) - see v1.5 note
+  siteRefresh: 300,       //           re-read the site latitude every N polls
+  startView:  'Iso',      //           Top, North, South, East, West or Iso
+  popupWidth: 900,        //           large window (mini mode): max width in pixels...
+  popupRatio: '3/2',      //           ...and width/height ratio (landscape screens)
+  popupRatioPortrait: '4/5'   //      ratio on portrait screens (phones held upright)
+};
+/* ======================= end of CONFIG - code below ======================= */
+
+// ---------- address options override CONFIG ----------
+var Q = {}; location.search.replace(/[?&](\w+)=([^&]*)/g, function (_, k, v) { Q[k] = decodeURIComponent(v); });
+var MODEL = Q.model != null ? Q.model : CONFIG.model;
+var COL = {
+  connected:    Q.color     || CONFIG.colors.connected,
+  slewing:      Q.slewcolor || CONFIG.colors.slewing,
+  parked:       Q.parkcolor || CONFIG.colors.parked,
+  disconnected: Q.offcolor  || CONFIG.colors.disconnected,
+  ray:          Q.raycolor  || CONFIG.rayColor
+};
+var MOUNT = Q.mount || CONFIG.mount, PIER = Q.pier || CONFIG.pier;
+var LAT = Q.lat != null ? +Q.lat : CONFIG.lat;   // manual override; otherwise SITELAT from site.asp
+var SITELAT = null, SITEERR = '', nPoll = 0;
+var SHOWINFO = Q.info != null ? Q.info !== '0' : CONFIG.showInfo;
+var POLL = +(Q.poll || CONFIG.poll);
+var STATE = 'off', pollTimer = null, busy = false;            // STATE: off / park / idle / slew -> next poll delay
+// v1.5: inside ACP's System Status (small panel) reuse the telescope data ACP's own status page already
+// fetches every 5 s from asystemstatus.asp (cells sm_ra, sm_dec, sm_lst, sm_alt, sm_az, sm_gem, sm_scopeStat).
+var HOST = null;
+try { if (Q.mini && !Q.demo && parent !== window && parent.document.getElementById('sm_scopeStat')) HOST = parent.document; } catch (e) { }
+var AUX = null, auxT = 0, wasSlew = false;                     // AUX = last scope3d.asp answer (parked, mode, latitude)
+var D2R = Math.PI / 180, TYPES = ['altaz', 'fork', 'gem'];        // index = ASCOM AlignmentMode 0, 1, 2
+function hex(s) { return new THREE.Color('#' + s); }
+
+// ---------- scene: renderer, lights, floor grid, compass letters ----------
+// World axes: +X = East, +Y = Up, -Z = North. Pier height = 1 unit.
+var renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));   // cap at 2: sharp on iPhone/iPad, lighter on the GPU
+document.body.insertBefore(renderer.domElement, document.body.firstChild);
+var scene = new THREE.Scene(); scene.background = hex(CONFIG.background);
+document.body.style.background = '#' + CONFIG.background;
+var camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x404040, 0.9));
+var sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(3, 5, 4); scene.add(sun);
+scene.add(new THREE.GridHelper(4, 16, 0x5a5a5a, 0x34373d));
+function label(t, x, z, col) {                               // flat text sprite for N / S / E / W
+  var c = document.createElement('canvas'); c.width = c.height = 64;
+  var g = c.getContext('2d'); g.fillStyle = col; g.font = 'bold 42px sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, 32, 32);
+  var s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) }));
+  s.position.set(x, 0.08, z); s.scale.set(0.22, 0.22, 1); scene.add(s);
+}
+label('N', 0, -2.15, '#ff6b5b'); label('S', 0, 2.15, '#aaa'); label('E', 2.15, 0, '#aaa'); label('W', -2.15, 0, '#aaa');
+
+// ---------- materials and simple shapes ----------
+// Double-sided so the faces of the .obj models never look see-through.
+function mat(c) { return new THREE.MeshStandardMaterial({ color: hex(c), metalness: 0.3, roughness: 0.55, side: THREE.DoubleSide }); }
+var MC = CONFIG.mountColors;
+var M = { dark: mat(MC.pier), grey: mat(MC.head), metal: mat(MC.shaft), bar: mat(MC.bar), cw: mat(MC.weights),
+          tube: mat(COL.disconnected) };                     // the tube changes colour with the telescope state
+function setState(name) { M.tube.color.copy(hex(COL[name])); }
+function cyl(r, h, m, ax) {                                  // cylinder along Y (default), X or Z
+  var g = new THREE.CylinderGeometry(r, r, h, 32);
+  if (ax == 'x') g.rotateZ(Math.PI / 2); if (ax == 'z') g.rotateX(Math.PI / 2);
+  return new THREE.Mesh(g, m);
+}
+function box(x, y, z, m) { return new THREE.Mesh(new THREE.BoxGeometry(x, y, z), m); }
+function at(o, x, y, z) { o.position.set(x, y, z); return o; }
+function ray(z0) {                                           // pointing line from the tube front along local +Z
+  return new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, z0), new THREE.Vector3(0, 0, z0 + CONFIG.rayLength)]),
+    new THREE.LineBasicMaterial({ color: hex(COL.ray), transparent: true, opacity: 0.6 }));
+}
+function makeTube(r, len) {                                  // built-in tube; optical axis = local +Z
+  var t = new THREE.Group();
+  t.add(cyl(r, len, M.tube, 'z'));
+  t.add(at(cyl(r * 1.05, len * 0.14, M.dark, 'z'), 0, 0, len * 0.43));   // dew shield
+  t.add(at(cyl(r * 0.9, 0.04, M.dark, 'z'), 0, 0, -len / 2 - 0.02));    // rear cell
+  t.add(at(cyl(r * 0.38, 0.16, M.dark, 'z'), 0, 0, -len / 2 - 0.12));   // focuser + camera
+  t.add(ray(len / 2));
+  return t;
+}
+
+// ---------- mount models ----------
+// Hierarchy: root (pier) > polar (axis 1 tilted to the pole, or vertical for alt-az)
+//            > ax1 (turns about axis 1: RA or azimuth) > ax2 (turns about axis 2: Dec or altitude) > tube
+var root = new THREE.Group(); scene.add(root);
+var mount = {};
+function build(type, lat) {
+  while (root.children.length) root.remove(root.children[0]);
+  var cw = [], H = 1.0, polar = new THREE.Group(), ax1 = new THREE.Group(), ax2 = new THREE.Group(), tube;
+  root.add(at(cyl(0.11, H, M.dark), 0, H / 2, 0));        // pier
+  root.add(at(cyl(0.24, 0.03, M.dark), 0, 0.015, 0));     // foot
+  root.add(at(box(0.22, 0.08, 0.22, M.grey), 0, H + 0.04, 0));   // pier top plate
+  polar.position.y = H + 0.1; root.add(polar); polar.add(ax1);
+  if (type != 'altaz') {                                   // tilt axis 1 to the visible celestial pole
+    var p = lat >= 0 ? new THREE.Vector3(0, Math.sin(lat * D2R), -Math.cos(lat * D2R))
+                     : new THREE.Vector3(0, -Math.sin(lat * D2R), Math.cos(lat * D2R));
+    polar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p);
+  }
+  if (type == 'gem') {                                     // German equatorial
+    polar.add(at(cyl(0.085, 0.42, M.grey), 0, 0.02, 0));  // RA housing
+    ax1.position.y = 0.26;
+    ax1.add(cyl(0.075, 0.38, M.metal, 'x'));               // Dec housing (Dec axis = local X)
+    cw = [at(cyl(0.018, 0.62, M.metal, 'x'), -0.48, 0, 0),            // counterweight shaft
+          at(cyl(0.12, 0.07, M.cw, 'x'), -0.58, 0, 0), at(cyl(0.12, 0.07, M.cw, 'x'), -0.68, 0, 0)];
+    cw.forEach(function (o) { ax1.add(o); });
+    ax2.position.x = 0.21; ax1.add(ax2);
+    ax2.add(at(box(0.04, 0.09, 0.42, M.grey), 0.02, 0, 0)); // saddle
+    tube = at(makeTube(0.15, 1.2), 0.19, 0, 0.08); ax2.add(tube);
+  } else {                                                 // fork (equatorial or alt-az)
+    ax1.add(cyl(0.3, 0.06, M.grey));                       // turntable
+    [-1, 1].forEach(function (s) { ax1.add(at(box(0.06, 0.62, 0.16, M.grey), s * 0.31, 0.31, 0)); });   // fork arms
+    ax2.position.y = 0.52; ax1.add(ax2);
+    ax2.add(cyl(0.025, 0.66, M.metal, 'x'));               // axis 2 shaft between the arms
+    tube = makeTube(0.25, 0.9); ax2.add(tube);
+  }
+  mount = { type: type, lat: lat, polar: polar, ax1: ax1, ax2: ax2, tube: tube, cw: cw };
+  if (MODEL) useGS(mount, MODEL);                          // replace the built-in tube with an .obj model
+}
+
+// ---------- .obj telescope models (GS.Point3D format) ----------
+// OBJ frame (Z up): axes cross at (0,-102,525); objective toward -Y; Dec axis = Z with the tube at +Z.
+// Parts in file order: [0] tube (state colour), [1] weights, [2] bar, [3] optional plate (grey).
+// GS_X maps them into the ax2 frame: GS z -> +X, GS -y -> +Z (optical axis), GS -x -> +Y.
+var OBJ = {}, GS_X = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0))
+  .multiply(new THREE.Matrix4().makeTranslation(0, 102, -525));
+var TWIN_AXES = [-100, 100], TWIN_Z = 795;                  // Twin.obj: tube axes at GS x = +-100, z = 795
+function useGS(m, name) {
+  var go = function (src) {
+    if (mount !== m) return;                               // mount was rebuilt meanwhile
+    var gem = m.type == 'gem';                             // fork / alt-az use only the tube
+    var geos = src.children.filter(function (c) { return c.isMesh; }).slice(0, gem ? 4 : 1)
+      .map(function (c) { var g = c.geometry.clone().applyMatrix4(GS_X); if (!g.attributes.normal) g.computeVertexNormals(); return g; });
+    var bb = new THREE.Box3().setFromBufferAttribute(geos[0].attributes.position), c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
+    var s = gem ? 1 / 650 : Math.min(0.5 / Math.max(sz.x, sz.y), 1.0 / sz.z);   // GEM: fixed scale; fork: fit between the arms
+    var c0 = gem ? new THREE.Vector3() : c.clone();
+    if (gem) { m.cw.forEach(function (o) { m.ax1.remove(o); }); while (m.ax2.children.length) m.ax2.remove(m.ax2.children[0]); m.ax2.position.x = 0; }
+    else { m.ax2.remove(m.tube); geos[0].translate(-c.x, -c.y, -c.z); c.set(0, 0, 0); }   // centre the tube on axis 2
+    geos.forEach(function (g, i) { var me = new THREE.Mesh(g, [M.tube, M.cw, M.bar, M.grey][i]); me.scale.setScalar(s); me.userData.gs = i; m.ax2.add(me); });
+    // pointing line(s): Twin = one per tube; other models = tube centre
+    var rays = /^twin$/i.test(name) ? TWIN_AXES.map(function (x) { return new THREE.Vector3(x, 0, TWIN_Z).applyMatrix4(GS_X).sub(c0).setZ(c.z); }) : [c.clone()];
+    rays.forEach(function (p, i) {
+      var g = new THREE.Group(); g.position.copy(p).multiplyScalar(s); g.add(ray(sz.z * s / 2)); m.ax2.add(g);
+      if (!i) m.tube = g;                                  // first line = reference optical axis
+    });
+  };
+  if (OBJ[name]) return go(OBJ[name]);
+  new THREE.OBJLoader().load('3DModels/' + name + '.obj', function (o) { go(OBJ[name] = o); }, undefined,
+    function () { msg('Model 3DModels/' + name + '.obj not found'); });
+}
+
+// ---------- kinematics: pointing direction -> two axis angles ----------
+// Target Alt/Az -> unit vector in world -> axis-1 frame -> angles (a about axis 1, b about axis 2).
+// Tube direction in the axis-1 frame = (cos b sin a, sin b, cos b cos a).
+function altazVec(alt, az) { alt *= D2R; az *= D2R; return new THREE.Vector3(Math.cos(alt) * Math.sin(az), Math.sin(alt), -Math.cos(alt) * Math.cos(az)); }
+function solve(d) {
+  var a, b;
+  if (mount.type != 'altaz' && d.ra != null && d.dec != null && d.lst != null) {
+    // equatorial: axis angles straight from HA/Dec. Alt/Az loses the RA-axis angle at the pole
+    // (e.g. parked at home, counterweight down), HA keeps it.
+    var h = (d.lst - d.ra) * 15 * D2R, de = d.dec * D2R;
+    if (mount.lat >= 0) { a = -h; b = de; } else { a = Math.PI + h; b = -de; }
+  } else {                                                   // alt-az, or no RA/Dec from the driver
+    var v = altazVec(d.alt, d.az).applyQuaternion(mount.polar.quaternion.clone().invert());
+    a = Math.atan2(v.x, v.z); b = Math.asin(Math.max(-1, Math.min(1, v.y)));
+  }
+  if (mount.type == 'gem') {
+    // A GEM reaches every point two ways: (a, b) and (a+180°, 180°-b), i.e. tube east or west of the pier.
+    // ASCOM side of pier: 0 = pierEast (tube east, looking west), 1 = pierWest. In the northern hemisphere
+    // (a, b) is pierEast; in the southern hemisphere the axis-1 frame is turned 180°, so (a, b) is pierWest.
+    // Unknown side of pier -> pick the counterweight-down solution.
+    var cwUp = new THREE.Vector3(-Math.cos(a), 0, Math.sin(a)).applyQuaternion(mount.polar.quaternion).y > 0;
+    var south = mount.lat < 0, flip = d.pier === 1 ? !south : d.pier === 0 ? south : cwUp;
+    if (flip) { a += Math.PI; b = Math.PI - b; }
+  }
+  return { a: a, b: b };
+}
+function altaz(d, lat) {                                    // fallback when the driver gives no Alt/Az
+  var h = (d.lst - d.ra) * 15 * D2R, de = d.dec * D2R, p = lat * D2R;
+  d.alt = Math.asin(Math.sin(de) * Math.sin(p) + Math.cos(de) * Math.cos(p) * Math.cos(h)) / D2R;
+  d.az = (Math.atan2(-Math.cos(de) * Math.sin(h), Math.sin(de) * Math.cos(p) - Math.cos(de) * Math.sin(p) * Math.cos(h)) / D2R + 360) % 360;
+}
+
+// ---------- camera, view buttons, mouse orbit / zoom ----------
+var VIEWS = { Top: [0, 0.01], North: [Math.PI, 1.45], South: [0, 1.45], East: [Math.PI / 2, 1.45], West: [-Math.PI / 2, 1.45], Iso: [0.7, 1.15] };   // [azimuth, polar angle] of the camera
+var v0 = VIEWS[CONFIG.startView] || VIEWS.Iso;
+var cam = { th: v0[0], ph: v0[1], r: 5.4 }, T = new THREE.Vector3(0, 1.0, 0);   // camera orbits around T
+function placeCam() {
+  camera.position.set(T.x + cam.r * Math.sin(cam.ph) * Math.sin(cam.th), T.y + cam.r * Math.cos(cam.ph), T.z + cam.r * Math.sin(cam.ph) * Math.cos(cam.th));
+  camera.lookAt(T);
+}
+Object.keys(VIEWS).forEach(function (k) {
+  var b = document.createElement('button'); b.textContent = Q.mini ? (k == 'Iso' || k == 'Top' ? k : k[0]) : k;
+  b.onclick = function () { cam.th = VIEWS[k][0]; cam.ph = VIEWS[k][1]; placeCam(); };
+  document.getElementById('views').appendChild(b);
+});
+var el = renderer.domElement, drag = null;
+// Mouse: drag = orbit, wheel = zoom.  Touch (iPhone/iPad/Android): one finger = orbit, two fingers = pinch zoom.
+el.style.touchAction = 'none';                              // finger drags turn the model instead of scrolling the page
+var touches = {}, pinch0 = 0;
+function pinchDist() { var p = Object.keys(touches).map(function (k) { return touches[k]; }); return Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]); }
+el.onpointerdown = function (e) {
+  touches[e.pointerId] = [e.clientX, e.clientY]; try { el.setPointerCapture(e.pointerId); } catch (x) { }
+  if (Object.keys(touches).length == 2) { pinch0 = pinchDist(); drag = null; } else drag = [e.clientX, e.clientY];
+};
+el.onpointermove = function (e) {
+  if (touches[e.pointerId]) touches[e.pointerId] = [e.clientX, e.clientY];
+  if (Object.keys(touches).length == 2) {                   // pinch zoom
+    var d = pinchDist(); if (pinch0 > 0 && d > 0) { cam.r = Math.max(1.5, Math.min(12, cam.r * pinch0 / d)); placeCam(); } pinch0 = d; return;
+  }
+  if (!drag) return;
+  cam.th -= (e.clientX - drag[0]) * 0.01; cam.ph = Math.max(0.01, Math.min(1.55, cam.ph - (e.clientY - drag[1]) * 0.01));
+  drag = [e.clientX, e.clientY]; placeCam();
+};
+el.onpointerup = el.onpointercancel = function (e) { delete touches[e.pointerId]; drag = null; pinch0 = 0; };
+el.onwheel = function (e) { e.preventDefault(); cam.r = Math.max(1.5, Math.min(12, cam.r * (e.deltaY > 0 ? 1.1 : 0.9))); placeCam(); };
+function resize() {                                         // narrow frames (phones): widen the view so the whole model stays visible
+  var a = innerWidth / innerHeight; renderer.setSize(innerWidth, innerHeight); camera.aspect = a;
+  camera.fov = a < 1 ? 2 * Math.atan(Math.tan(20 * D2R) / a) / D2R : 40; camera.updateProjectionMatrix();
+}
+onresize = resize; resize(); placeCam();
+
+// ---------- data: details panel and telescope state ----------
+var info = document.getElementById('info'), cur = null, tgt = null;
+function msg(t) { info.style.display = ''; info.textContent = t; }   // warnings are always visible
+if (!SHOWINFO) info.style.display = 'none';
+function sx(v, signed) {                                    // decimal hours/degrees -> hh:mm:ss
+  if (v == null) return '—';
+  var t = Math.round(Math.abs(v) * 3600), p = function (n) { return (n < 10 ? '0' : '') + n; };
+  return (v < 0 ? '-' : signed ? '+' : ' ') + p(Math.floor(t / 3600)) + ':' + p(Math.floor(t % 3600 / 60)) + ':' + p(t % 60);
+}
+function apply(d) {                                         // d = JSON from scope3d.asp
+  if (d.lat != null) SITELAT = d.lat;
+  if (d.siteError) SITEERR = d.siteError;
+  var type = MOUNT || TYPES[d.mode] || 'gem', lat = LAT != null ? LAT : SITELAT;
+  STATE = 'off';
+  if (lat == null) { setState('disconnected'); msg(SITEERR || 'Site latitude not available yet (site.asp)'); return; }
+  if (type != mount.type || lat != mount.lat) { build(type, lat); cur = null; }
+  if (!d.connected) { setState('disconnected'); msg('Telescope not connected'); return; }
+  if (d.alt == null && d.ra != null && d.lst != null) altaz(d, lat);
+  if (d.alt == null) return;
+  if (PIER == 'invert' && (d.pier === 0 || d.pier === 1)) d.pier = 1 - d.pier;   // driver reports side of pier reversed
+  if (PIER == 'auto') d.pier = -1;                                               // ignore driver: counterweight-down rule
+  tgt = solve(d);
+  setState(d.slewing ? 'slewing' : d.parked ? 'parked' : 'connected');
+  STATE = d.slewing ? 'slew' : d.parked ? 'park' : 'idle';
+  var ha = (d.lst != null && d.ra != null) ? ((d.lst - d.ra) % 24 + 36) % 24 - 12 : null;
+  info.style.display = SHOWINFO ? '' : 'none';
+  info.innerHTML = 'Mount: <b>' + { gem: 'GEM', fork: 'Fork', altaz: 'Alt-Az' }[type] + '</b>  Lat ' + lat.toFixed(2) + '°\n' +
+    'RA:    <b>' + sx(d.ra) + '</b>\nDec:   <b>' + sx(d.dec, 1) + '</b>\nAlt:   <b>' + sx(d.alt, 1) + '</b>\nAz:    <b>' + sx(d.az) + '</b>\n' +
+    'HA:    <b>' + sx(ha, 1) + '</b>\nLST:   <b>' + sx(d.lst) + '</b>\n' +
+    (type == 'gem' ? 'Pier:   <b>' + (d.pier === 0 ? 'East' : d.pier === 1 ? 'West' : 'auto') + '</b>\n' : '') +
+    'State:  <b>' + (d.parked ? 'Parked' : d.slewing ? 'Slewing' : d.tracking ? 'Tracking' : 'Stopped') + '</b>';
+}
+var demoT0 = Date.now();
+function demo() {                                           // ?demo=1: fake data, fast sidereal clock, new target every 12 s
+  var s = (Date.now() - demoT0) / 1000, tg = [[3, 20], [9, -10], [14, 60], [20, 5]][Math.floor(s / 12) % 4];
+  return { connected: true, ra: tg[0], dec: tg[1], lst: (s * 0.08 + 6) % 24, pier: -1, tracking: true, slewing: s % 12 < 2 };   // latitude from site.asp
+}
+// Adaptive polling (v1.4): fast only while slewing; slow when parked or disconnected;
+// paused while the page is hidden; the small System Status panel pauses while its large window is open.
+function nextDelay() { return { slew: POLL, idle: CONFIG.pollIdle, park: CONFIG.pollParked, off: CONFIG.pollOff }[STATE] || CONFIG.pollOff; }
+function schedule(ms) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, ms); }
+document.addEventListener('visibilitychange', function () { if (!document.hidden && !busy) schedule(0); });   // back on screen: update at once
+function popupOpen() { try { return !!(Q.mini && parent.document.getElementById('s3dPop')); } catch (e) { return false; } }
+// ---------- v1.5: read the telescope from ACP's System Status page (no server request) ----------
+function cell(id) { var e = HOST.getElementById(id); return e ? (e.textContent || '').replace(/\s+/g, ' ').trim() : ''; }
+function sexa(t) {                                           // "05:12:33.21" or "-36°26'33.4\"" -> decimal; dashes -> null
+  var m = /^([+-]?)(\d+)\D+(\d+)\D+(\d+(?:\.\d+)?)/.exec(t);
+  return m ? (m[1] == '-' ? -1 : 1) * (+m[2] + m[3] / 60 + m[4] / 3600) : null;
+}
+function num(t) { var v = parseFloat(t); return isFinite(v) ? v : null; }   // "50.12°" -> 50.12
+function readHost() {                                        // null = ACP status not loaded yet: use scope3d.asp
+  var st = cell('sm_scopeStat');
+  if (!st || /^n\/a$/i.test(st)) return null;
+  var d = { connected: !/offline/i.test(st), slewing: /slew/i.test(st), tracking: /track/i.test(st),
+            ra: sexa(cell('sm_ra')), dec: sexa(cell('sm_dec')), lst: sexa(cell('sm_lst')), alt: num(cell('sm_alt')), az: num(cell('sm_az')) };
+  if (d.connected && (d.ra == null || d.dec == null || d.lst == null)) return null;
+  var g = cell('sm_gem');                                    // ACP shows the direction looking: West = SideOfPier 0
+  d.pier = /west/i.test(g) ? 0 : /east/i.test(g) ? 1 : -1;
+  return d;
+}
+function poll() {
+  pollTimer = null;
+  if (document.hidden) return;                               // not visible: stop; visibilitychange restarts
+  if (popupOpen()) return schedule(CONFIG.pollIdle);         // large window open: it does the polling
+  if (HOST) {                                                // System Status panel: ask the server only when needed
+    var h = readHost();
+    if (h) {
+      var need = h.slewing ||                                // slewing: fast scope3d.asp polls for smooth motion
+                 !AUX || Date.now() - auxT > CONFIG.hostAux || // refresh parked / mount type / latitude
+                 (wasSlew && !h.slewing) ||                  // slew just ended (maybe parked now)
+                 (LAT == null && SITELAT == null);           // latitude still unknown
+      wasSlew = h.slewing;
+      if (!need) {
+        h.mode = AUX ? AUX.mode : null;
+        h.parked = !!(AUX && AUX.parked) && h.connected;
+        apply(h); return schedule(1000);                     // read the page again in 1 s (no request)
+      }
+    }
+  }
+  busy = true;
+  var site = LAT == null && (SITELAT == null || nPoll % CONFIG.siteRefresh == 0); nPoll++;   // ask for the latitude at start, then now and then
+  var get = (Q.demo && !site) ? Promise.resolve({}) :
+    fetch('scope3d.asp?_=' + Date.now() + (site ? '&site=1' : ''), { credentials: 'same-origin' }).then(function (r) { return r.json(); });
+  get.then(function (d) { AUX = d; auxT = Date.now(); if (Q.demo) { if (d.lat != null) SITELAT = d.lat; if (d.siteError) SITEERR = d.siteError; d = demo(); } apply(d); })
+    .catch(function (e) { STATE = 'off'; setState('disconnected'); msg('No data: ' + e.message); })
+    .then(function () { busy = false; schedule(Q.demo ? POLL : HOST ? (STATE == 'slew' ? POLL : 1000) : nextDelay()); });
+}
+function tick() {                                           // animation loop: ease the axes toward the target
+  requestAnimationFrame(tick);
+  if (tgt && mount.ax1) {
+    if (!cur) cur = { a: tgt.a, b: tgt.b };
+    cur.a += Math.atan2(Math.sin(tgt.a - cur.a), Math.cos(tgt.a - cur.a)) * 0.12;
+    cur.b += (tgt.b - cur.b) * 0.12;
+    mount.ax1.rotation.y = cur.a; mount.ax2.rotation.x = -cur.b;
+  }
+  renderer.render(scene, camera);
+}
+
+// ---------- mini mode (?mini=1): small panel in System Status, click on the model = large window ----------
+function closeBig() { try { var o = parent.document.getElementById('s3dPop'); if (o) { parent.removeEventListener('resize', o.s3dFit); o.parentNode.removeChild(o); } } catch (e) { } }
+onkeydown = function (e) { if (e.key == 'Escape') closeBig(); };
+if (Q.mini) {
+  cam.r = 3.6; T.y = 1.05; placeCam();                     // closer camera for the small panel
+  document.getElementById('views').className = 'mini';      // compact view buttons
+  el.onpointerdown = el.onpointermove = el.onwheel = null;  // no orbit / zoom in the small panel
+  el.style.touchAction = 'auto';                            // let the page scroll normally over the small panel
+  el.style.cursor = 'zoom-in'; el.title = 'Click to enlarge';
+  el.onclick = function () {
+    var P = parent.document; if (P.getElementById('s3dPop')) return;
+    var src = 'scope3d.html' + location.search.replace(/([?&])mini=1&?/, '$1').replace(/[?&]$/, '');   // same options, full size
+    var o = P.createElement('div'); o.id = 's3dPop';
+    o.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.65);z-index:100000;display:flex;align-items:center;justify-content:center';
+    // Size in pixels (works on every browser, incl. older iPhone/iPad Safari): fit 92 % of the width
+    // and 85 % of the height of the visible page, with the configured width/height ratio.
+    var W = P.defaultView;
+    function fit() {                                         // also re-run when a phone/tablet is rotated
+      var vw = W.innerWidth, vh = W.innerHeight, box = o.firstChild;
+      var r = (vw < vh ? CONFIG.popupRatioPortrait : CONFIG.popupRatio).split('/'), ratio = r[0] / r[1];
+      var bw = Math.min(CONFIG.popupWidth, vw * 0.92), bh = bw / ratio;
+      if (bh > vh * 0.85) { bh = vh * 0.85; bw = bh * ratio; }
+      box.style.width = Math.round(bw) + 'px'; box.style.height = Math.round(bh) + 'px';
+    }
+    var touch = ('ontouchstart' in W) || (W.navigator.maxTouchPoints > 0), xs = touch ? 40 : 26;   // bigger × for fingers
+    o.innerHTML = '<div style="position:relative;background:#' + CONFIG.background + ';border:1px solid #888;box-shadow:0 0 24px #000">' +
+      '<iframe src="/ac/' + src + '" style="width:100%;height:100%;border:0;display:block"></iframe>' +
+      '<div id="s3dX" title="Close (Esc)" style="position:absolute;top:' + (-xs / 2) + 'px;right:' + (-xs / 2) + 'px;width:' + xs + 'px;height:' + xs + 'px;border-radius:50%;background:#8b0000;color:#fff;border:1px solid #ccc;font:bold ' + Math.round(xs * 0.6) + 'px/' + (xs - 2) + 'px sans-serif;text-align:center;cursor:pointer">&times;</div></div>';
+    o.onclick = function (e) { if (e.target === o || e.target.id == 's3dX') closeBig(); };
+    P.body.appendChild(o); fit(); W.addEventListener('resize', fit);
+    o.s3dFit = fit;                                          // closeBig() removes the resize listener
+    P.addEventListener('keydown', function k(e) { if (e.key == 'Escape') { closeBig(); P.removeEventListener('keydown', k); } });
+  };
+}
+
+// ---------- test hooks (used only for automated checks) ----------
+window.S3D = { apply: apply, solve: solve, altazVec: altazVec,
+  snap: function () { cur = { a: tgt.a, b: tgt.b }; mount.ax1.rotation.y = cur.a; mount.ax2.rotation.x = -cur.b; },
+  pointing: function () { scene.updateMatrixWorld(true); return new THREE.Vector3(0, 0, 1).transformDirection(mount.tube.matrixWorld); },
+  gs: function (x, y, z) { scene.updateMatrixWorld(true); var o = mount.ax2.children.filter(function (c) { return c.userData.gs === 0; })[0];
+    return o && new THREE.Vector3(x, y, z).applyMatrix4(GS_X).applyMatrix4(o.matrixWorld); },
+  pivot: function () { scene.updateMatrixWorld(true); return new THREE.Vector3().setFromMatrixPosition(mount.ax1.matrixWorld); },
+  cw: function () { scene.updateMatrixWorld(true); return new THREE.Vector3(-1, 0, 0).transformDirection(mount.ax1.matrixWorld); } };
+
+tick(); if (!Q.test) poll();
+</script>
+</body></html>
