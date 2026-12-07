@@ -6,8 +6,6 @@ alt-az — and turns the model to the telescope's actual position.
 
 **Author:** Marco Lorenzi — www.glitteringlights.com — December 2026
 
-![Models, mounts and colour states](Images/scope3d_models_gallery.png)
-
 <p align="center">
   <img src="Images/system_status_live.png" width="49%" alt="Scope 3D as a column of ACP System Status during a Scheduler run">
   <img src="Images/large_window.jpg" width="49%" alt="The large Scope 3D window, opened by clicking the model">
@@ -45,6 +43,8 @@ Scope 3D is one such add-on. You install it in ACP's web folder (`C:\Users\Publi
 | `Forum article - Scope 3D for ACP.md` | Announcement text for forums |
 
 ## Features
+
+![Models, mounts and colour states](Images/scope3d_models_gallery.png)
 
 - **Correct mount geometry.** The polar axis is tilted to your site latitude. Equatorial
   mounts are turned from Hour Angle / Dec (so the RA axis and counterweight bar are right
